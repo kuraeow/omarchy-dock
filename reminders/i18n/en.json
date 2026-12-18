@@ -1,0 +1,9 @@
+{
+  "delay": "In minutes",
+  "date": "Date and time",
+  "today": "Today",
+  "tomorrow": "Tomorrow",
+  "save": "Remind me",
+  "invalid": "Choose a future time",
+  "error": "Could not save reminder"
+}

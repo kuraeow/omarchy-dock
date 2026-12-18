@@ -1,0 +1,13 @@
+[Unit]
+Description=Restore Omarchy reminders at graphical login
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/lib/kuraeow.reminders/remind.py restore
+Restart=on-failure
+RestartSec=15s
+
+[Install]
+WantedBy=graphical-session.target
