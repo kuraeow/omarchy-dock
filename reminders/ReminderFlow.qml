@@ -82,38 +82,6 @@ Item {
     }
   }
 
-  component Field: TextInput {
-    id: input
-    property string hint: ""
-    height: root.rowHeight
-    padding: root.gap
-    verticalAlignment: TextInput.AlignVCenter
-    selectByMouse: true
-    clip: true
-    color: root.ink
-    font.family: Style.font.menuFamily
-    font.pixelSize: Style.font.heading
-    onTextEdited: root.errorText = ""
-    Rectangle {
-      anchors.fill: parent
-      z: -1
-      radius: Style.cornerRadius
-      color: Qt.alpha(root.ink, 0.05)
-      border.color: input.activeFocus ? root.accent : Qt.alpha(root.ink, 0.18)
-    }
-    Text {
-      anchors.left: parent.left
-      anchors.leftMargin: root.gap
-      anchors.verticalCenter: parent.verticalCenter
-      visible: !input.text && !input.preeditText
-      text: input.hint
-      textFormat: Text.PlainText
-      color: root.ink
-      opacity: 0.6
-      font: input.font
-    }
-  }
-
   OverlayWindow {
     id: panel
     shown: root.opened
@@ -157,11 +125,13 @@ Item {
             onClicked: { root.calendar = true; root.errorText = ""; day.forceActiveFocus(); day.selectAll() }
           }
         }
-        Field {
+        TextField {
           id: delay
+          height: root.rowHeight
+          onTextEdited: root.errorText = ""
           width: form.width
           visible: !root.calendar
-          hint: I18n.t("reminders.minutesPrompt")
+          placeholderText: I18n.t("reminders.minutesPrompt")
           validator: RegularExpressionValidator { regularExpression: /[0-9]{0,7}/ }
           onAccepted: message.forceActiveFocus()
           KeyNavigation.tab: message
@@ -175,15 +145,19 @@ Item {
         Row {
           visible: root.calendar
           spacing: root.gap
-          Field {
+          TextField {
             id: day
+            height: root.rowHeight
+            onTextEdited: root.errorText = ""
             width: (form.width - root.gap) * 0.62
             inputMask: "99.99.9999;_"
             onAccepted: { clock.forceActiveFocus(); clock.selectAll() }
             KeyNavigation.tab: clock
           }
-          Field {
+          TextField {
             id: clock
+            height: root.rowHeight
+            onTextEdited: root.errorText = ""
             width: (form.width - root.gap) * 0.38
             inputMask: "99:99;_"
             onAccepted: message.forceActiveFocus()
@@ -206,10 +180,12 @@ Item {
             }
           }
         }
-        Field {
+        TextField {
           id: message
+          height: root.rowHeight
+          onTextEdited: root.errorText = ""
           width: form.width
-          hint: I18n.t("reminders.messagePrompt")
+          placeholderText: I18n.t("reminders.messagePrompt")
           maximumLength: 1024
           onAccepted: root.submit()
           KeyNavigation.tab: root.calendar ? day : delay
@@ -225,8 +201,10 @@ Item {
           width: form.width
           height: root.rowHeight
           text: strings.t(root.editing ? "update" : "save")
-          bordered: true
-          selected: true
+          background: Commons.Color.accent
+          foreground: hot ? Commons.Color.foreground :
+                      (Util.luminance(background) > 0.179 ? "black" : "white")
+          iconText: "󰄬"
           onClicked: root.submit()
         }
       }
