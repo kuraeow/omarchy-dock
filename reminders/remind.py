@@ -71,7 +71,19 @@ def restore():
     refresh()
 
 
-def create(at, message):
+def cancel(unit):
+    if not pattern.fullmatch(unit):
+        raise ValueError("Invalid reminder")
+    run("systemctl", "--user", "stop", unit + ".timer", unit + ".service")
+    (queue / (unit + ".message")).unlink(missing_ok=True)
+    refresh()
+
+
+def create(at, message, replacing=None):
+    if replacing:
+        if not pattern.fullmatch(replacing):
+            raise ValueError("Invalid reminder")
+        run("systemctl", "--user", "is-active", "--quiet", replacing + ".timer")
     now = int(time.time())
     if at <= now:
         raise ValueError("Expected a future time")
@@ -87,6 +99,13 @@ def create(at, message):
     except Exception:
         f.unlink(missing_ok=True)
         raise
+    if replacing:
+        # Only retire the original after the replacement is scheduled.
+        try:
+            cancel(replacing)
+        except Exception:
+            cancel(unit)
+            raise
     refresh()
     confirmation = run("omarchy-i18n", "reminder.willRemindAt", date,
                        text=True, capture_output=True).stdout.strip()
@@ -112,7 +131,11 @@ if __name__ == "__main__":
             restore()
         case ["create", at, message]:
             create(int(at), message)
+        case ["cancel", unit]:
+            cancel(unit)
+        case ["edit", unit, at, message]:
+            create(int(at), message, unit)
         case ["fire", unit]:
             fire(unit)
         case _:
-            sys.exit("Usage: remind.py restore | create UNIX_TIME MESSAGE | fire UNIT")
+            sys.exit("Usage: remind.py restore | create UNIX_TIME MESSAGE | edit UNIT UNIX_TIME MESSAGE | cancel UNIT | fire UNIT")

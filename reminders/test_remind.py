@@ -63,3 +63,25 @@ class ReminderTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 remind.create(4102444800, "future")
         self.assertFalse(list(remind.queue.iterdir()))
+
+    def test_cancel_one_only(self):
+        remind.prepare()
+        a, b = ["omarchy-reminder-10m-" + str(i) for i in (123, 456)]
+        for unit in (a, b):
+            (remind.queue / (unit + ".message")).write_text("same text")
+        remind.cancel(a)
+        remind.run.assert_called_once_with("systemctl", "--user", "stop", a + ".timer", a + ".service")
+        self.assertEqual([f.stem for f in remind.queue.iterdir()], [b])
+        with self.assertRaises(ValueError):
+            remind.cancel("../other")
+
+    def test_failed_edit_preserves_original(self):
+        remind.prepare()
+        unit = "omarchy-reminder-10m-123"
+        original = remind.queue / (unit + ".message")
+        original.write_text("old")
+        with patch.object(remind, "schedule", side_effect=OSError()):
+            with self.assertRaises(OSError):
+                remind.create(4102444800, "future", unit)
+        self.assertEqual(list(remind.queue.iterdir()), [original])
+        self.assertEqual(original.read_text(), "old")

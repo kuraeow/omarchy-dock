@@ -5,5 +5,20 @@
   "tomorrow": "Tomorrow",
   "save": "Remind me",
   "invalid": "Choose a future time",
-  "error": "Could not save reminder"
+  "error": "Could not save reminder",
+  "title": "Reminders",
+  "add": "Add",
+  "edit": "Edit",
+  "delete": "Delete",
+  "confirm": "Delete?",
+  "cancel": "Cancel",
+  "update": "Save",
+  "empty": "No reminders yet",
+  "loadError": "Could not load reminders",
+  "deleteError": "Could not delete reminder",
+  "in": "In",
+  "days": "d",
+  "hours": "h",
+  "minutes": "min",
+  "soon": "Less than a minute"
 }

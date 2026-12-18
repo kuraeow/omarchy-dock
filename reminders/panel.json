@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "kuraeow.agenda",
+  "name": "Reminders",
+  "version": "1.0.0",
+  "author": "kuraeow",
+  "description": "View, edit and cancel individual reminders",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Agenda.qml" },
+  "barWidget": {
+    "displayName": "Reminders",
+    "description": "Upcoming reminders",
+    "category": "Time",
+    "allowMultiple": false,
+    "defaultSection": "centerBegin"
+  }
+}

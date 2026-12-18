@@ -11,6 +11,8 @@ Item {
   property var shell: null
   property var manifest: null
   property bool opened: false
+  property string editing: ""
+  property double originalTime: 0
   property bool calendar: false
   property string errorText: ""
   readonly property int gap: Style.space(8)
@@ -30,14 +32,17 @@ Item {
   function open(payloadJson) {
     if (save.running) return
     opened = true
-    calendar = false
+    var record = JSON.parse(payloadJson || "{}")
+    editing = record.unit || ""
+    originalTime = Number(record.at || 0) * 1000
+    calendar = !!editing
     errorText = ""
     delay.text = ""
-    message.text = ""
-    var d = new Date(Date.now() + 3600000)
+    message.text = record.message || ""
+    var d = new Date(editing ? originalTime : Date.now() + 3600000)
     day.text = Qt.formatDate(d, "dd.MM.yyyy")
     clock.text = Qt.formatTime(d, "HH:mm")
-    Qt.callLater(function() { delay.forceActiveFocus() })
+    Qt.callLater(function() { if (root.editing) { message.forceActiveFocus(); message.cursorPosition = message.length } else delay.forceActiveFocus() })
   }
 
   function close() { opened = false }
@@ -56,6 +61,7 @@ Item {
       var d = new Date(+parts[2], +parts[1] - 1, +parts[0], +hm[0], +hm[1])
       if (Qt.formatDateTime(d, "dd.MM.yyyy HH:mm") === day.text + " " + clock.text)
         at = d.getTime()
+      if (editing && at === Math.floor(originalTime / 60000) * 60000) at = originalTime
     } else if (/^[0-9]{1,7}$/.test(delay.text)) {
       at = Date.now() + Number(delay.text) * 60000
     }
@@ -64,8 +70,7 @@ Item {
       return
     }
     errorText = ""
-    save.command = ["/usr/bin/python3", Quickshell.env("HOME") + "/.local/lib/kuraeow.reminders/remind.py",
-                    "create", String(Math.floor(at / 1000)), message.text]
+    save.command = ["/usr/bin/python3", Quickshell.env("HOME") + "/.local/lib/kuraeow.reminders/remind.py"].concat(editing ? ["edit", editing] : ["create"], [String(Math.floor(at / 1000)), message.text])
     save.running = true
   }
 
@@ -235,7 +240,7 @@ Item {
           font.family: Style.font.menuFamily
           font.pixelSize: Style.font.heading
         }
-        Action { width: form.width; label: strings.t("save"); selected: true; onPressed: root.submit() }
+        Action { width: form.width; label: strings.t(root.editing ? "update" : "save"); selected: true; onPressed: root.submit() }
       }
     }
   }
