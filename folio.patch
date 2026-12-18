@@ -1,0 +1,174 @@
+diff --git c/src/PlaceMenu.qml w/src/PlaceMenu.qml
+index 5542051..3099990 100644
+--- c/src/PlaceMenu.qml
++++ w/src/PlaceMenu.qml
+@@ -14,6 +14,7 @@ FolioMenu {
+     property bool pinned: false
+     readonly property int pinIndex: pinned ? places.pinned.findIndex(pin => pin.path === place.path) : -1
+ 
++    signal renamePinRequested(string path, string label)
+     signal renameRequested(string path)
+     signal trashRequested(string path)
+     signal deleteRequested(string path)
+@@ -33,6 +34,12 @@ FolioMenu {
+ 
+     FolioMenuItem {
+         text: qsTr("Rename…")
++        onTriggered: menu.pinned ? menu.renamePinRequested(menu.place.path, menu.place.name)
++                                 : menu.renameRequested(menu.place.path)
++    }
++    FolioMenuItem {
++        shown: menu.pinned
++        text: qsTr("Edit…")
+         onTriggered: menu.renameRequested(menu.place.path)
+     }
+     FolioMenuItem {
+diff --git c/src/RenameDialog.qml w/src/RenameDialog.qml
+index 1ee0c5d..28f3a30 100644
+--- c/src/RenameDialog.qml
++++ w/src/RenameDialog.qml
+@@ -14,7 +14,8 @@ FolioDialog {
+     property string problem: ""
+     readonly property bool creating: folder.length > 0
+ 
+-    title: creating ? qsTr("New Folder") : qsTr("Rename")
++    readonly property bool editingPin: item !== null && item.pinLabel !== undefined
++    title: creating ? qsTr("New Folder") : editingPin ? qsTr("Rename bookmark") : qsTr("Rename")
+     visible: item !== null || creating
+     onScrimClicked: close()
+ 
+@@ -24,7 +25,7 @@ FolioDialog {
+         item = target
+         // From the path: in search results the name is the path from where
+         // the search started ("sub/x.txt").
+-        const name = target.path.slice(target.path.lastIndexOf("/") + 1)
++        const name = editingPin ? target.pinLabel : target.path.slice(target.path.lastIndexOf("/") + 1)
+         field.text = name
+         const dot = fileOps.extensionStart(name, target.isDir)
+         field.forceActiveFocus()
+@@ -45,6 +46,7 @@ FolioDialog {
+     }
+     function submit() {
+         problem = creating ? fileOps.createFolder(folder, field.text)
++                           : editingPin ? places.renamePin(item.path, field.text)
+                            : fileOps.rename(item.path, field.text)
+         if (problem.length > 0)
+             return
+diff --git c/src/Sidebar.qml w/src/Sidebar.qml
+index c3ff7c0..6ef89d4 100644
+--- c/src/Sidebar.qml
++++ w/src/Sidebar.qml
+@@ -150,6 +150,9 @@ Rectangle {
+     }
+     Connections {
+         target: placeMenuLoader.item
++        function onRenamePinRequested(path, label) {
++            if (sidebar.pane) sidebar.pane.openRename({ path: path, isDir: true, pinLabel: label })
++        }
+         function onRenameRequested(path) { if (sidebar.pane) sidebar.pane.renameFolder(path) }
+         function onDeleteRequested(path) { if (sidebar.pane) sidebar.pane.confirmDelete([path]) }
+         function onTrashRequested(path) { sidebar.targetFileOps.trash([path]) }
+diff --git c/src/i18n/ru.json w/src/i18n/ru.json
+index a4224f6..63287d5 100644
+--- c/src/i18n/ru.json
++++ w/src/i18n/ru.json
+@@ -403,6 +403,10 @@
+   "Reload": "Обновить",
+   "Remember the password in the keyring": "Запомнить пароль в связке ключей",
+   "Remove from the sidebar": "Убрать с боковой панели",
++  "Edit…": "Изменить…",
++  "Rename bookmark": "Переименовать закладку",
++  "Enter a bookmark name on one line.": "Введите название закладки в одну строку.",
++  "This bookmark no longer exists.": "Эта закладка больше не существует.",
+   "Rename": "Переименовать",
+   "Rename…": "Переименовать…",
+   "Replace": "Заменить",
+diff --git c/src/places.cpp w/src/places.cpp
+index 6bc8cbb..694fef0 100644
+--- c/src/places.cpp
++++ w/src/places.cpp
+@@ -415,6 +415,28 @@ QString Places::pin(const QString &path) {
+     return {};
+ }
+ 
++QString Places::renamePin(const QString &path, const QString &label) {
++    const QString name = label.trimmed();
++    if (name.isEmpty() || label.contains('\n') || label.contains('\r') || label.contains(QChar::Null))
++        return tr("Enter a bookmark name on one line.");
++    const QString clean = QDir::cleanPath(path);
++    // Read the latest list and keep the URI (including its escaping) intact.
++    QStringList lines = readBookmarkLines();
++    for (QString &line : lines) {
++        const BookmarkLine entry = parseBookmarkLine(line);
++        if (entry.localPath.isEmpty() || entry.localPath != clean)
++            continue;
++        line.chop(entry.labelSuffix.size());
++        line += QLatin1Char(' ') + name;
++        if (!writeBookmarkLines(lines))
++            return tr("Couldn't save the pin to %1.").arg(bookmarksPath());
++        refreshPinned();
++        emit changed();
++        return {};
++    }
++    return tr("This bookmark no longer exists.");
++}
++
+ void Places::unpin(const QString &path) {
+     const QString clean = QDir::cleanPath(path);
+     QStringList lines = readBookmarkLines();
+diff --git c/src/places.h w/src/places.h
+index 4a77e30..c746a3b 100644
+--- c/src/places.h
++++ w/src/places.h
+@@ -34,6 +34,7 @@ public:
+     // Returns an empty string, or why it couldn't be pinned. Unpinning emits
+     // `failed` if the bookmarks file couldn't be saved.
+     Q_INVOKABLE QString pin(const QString &path);
++    Q_INVOKABLE QString renamePin(const QString &path, const QString &label);
+     Q_INVOKABLE void unpin(const QString &path);
+     Q_INVOKABLE bool isPinned(const QString &path) const;
+     // Moves a pin to the row occupied by another pin.
+diff --git c/tests/test_places_disks.cpp w/tests/test_places_disks.cpp
+index 6651bc7..683e9da 100644
+--- c/tests/test_places_disks.cpp
++++ w/tests/test_places_disks.cpp
+@@ -213,6 +213,31 @@ private slots:
+         QCOMPARE(places.pinned().size(), 1);
+     }
+ 
++    void renamePinPreservesFolderAndUri()
++    {
++        QTemporaryDir home;
++        const QString path = home.filePath("Work/Network folder");
++        const QString file = home.filePath(".config/gtk-3.0/bookmarks");
++        QVERIFY(QDir().mkpath(path));
++        QVERIFY(QDir().mkpath(QFileInfo(file).absolutePath()));
++        const QByteArray uri = QUrl::fromLocalFile(path).toEncoded();
++        const QByteArray other = "smb://server/share Other\n";
++        write(file, uri + "\n" + other);
++        Places places(home.path());
++        QCOMPARE(places.renamePin(path, "NAS"), QString());
++        QCOMPARE(places.renamePin(path, "Загрузки NAS"), QString());
++        QVERIFY(!places.renamePin(path, "  ").isEmpty());
++        QVERIFY(!places.renamePin(path, "a\nb").isEmpty());
++        QVERIFY(QFileInfo(path).isDir());
++        QCOMPARE(places.pinned().first().toMap()["name"].toString(), QString("Загрузки NAS"));
++        QFile saved(file);
++        QVERIFY(saved.open(QIODevice::ReadOnly));
++        QCOMPARE(saved.readAll(), uri + " Загрузки NAS\n" + other);
++        saved.close();
++        places.unpin(path);
++        QVERIFY(!places.renamePin(path, "Lost").isEmpty());
++    }
++
+     void placesReorderPinsInGtkBookmarks()
+     {
+         QTemporaryDir home;
+@@ -639,6 +664,7 @@ private slots:
+         sidebar->setProperty("cursor", pinnedAt);
+         for (const bool down : {true, false}) {
+             QTest::keyClick(window, Qt::Key_Return, Qt::AltModifier);
++            QTest::keyClick(window, Qt::Key_Down); // Edit folder, after Rename bookmark
+             QTest::keyClick(window, Qt::Key_Down);
+             QTest::keyClick(window, Qt::Key_Down);
+             QTest::keyClick(window, Qt::Key_Return);
