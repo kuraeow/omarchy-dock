@@ -82,31 +82,6 @@ Item {
     }
   }
 
-  component Action: Rectangle {
-    id: action
-    required property string label
-    property bool selected: false
-    signal pressed()
-    height: root.rowHeight
-    radius: Style.cornerRadius
-    color: selected ? root.accent : Qt.alpha(root.ink, pointer.containsMouse ? 0.16 : 0.07)
-    Text {
-      anchors.centerIn: parent
-      text: action.label
-      textFormat: Text.PlainText
-      color: action.selected ? root.background : root.ink
-      font.family: Style.font.menuFamily
-      font.pixelSize: Style.font.heading
-    }
-    MouseArea {
-      id: pointer
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onClicked: action.pressed()
-    }
-  }
-
   component Field: TextInput {
     id: input
     property string hint: ""
@@ -165,17 +140,21 @@ Item {
         Keys.onEscapePressed: root.dismiss()
         Row {
           spacing: root.gap
-          Action {
+          Button {
+            height: root.rowHeight
+            bordered: true
             width: (form.width - root.gap) / 2
-            label: strings.t("delay")
+            text: strings.t("delay")
             selected: !root.calendar
-            onPressed: { root.calendar = false; root.errorText = ""; delay.forceActiveFocus() }
+            onClicked: { root.calendar = false; root.errorText = ""; delay.forceActiveFocus() }
           }
-          Action {
+          Button {
+            height: root.rowHeight
+            bordered: true
             width: (form.width - root.gap) / 2
-            label: strings.t("date")
+            text: strings.t("date")
             selected: root.calendar
-            onPressed: { root.calendar = true; root.errorText = ""; day.forceActiveFocus(); day.selectAll() }
+            onClicked: { root.calendar = true; root.errorText = ""; day.forceActiveFocus(); day.selectAll() }
           }
         }
         Field {
@@ -216,12 +195,14 @@ Item {
           spacing: root.gap
           Repeater {
             model: [strings.t("today"), strings.t("tomorrow")]
-            Action {
+            Button {
+              height: root.rowHeight
+              bordered: true
               required property int index
               required property string modelData
-              label: modelData
+              text: modelData
               width: (form.width - root.gap) / 2
-              onPressed: { root.setDay(index); clock.forceActiveFocus(); clock.selectAll() }
+              onClicked: { root.setDay(index); clock.forceActiveFocus(); clock.selectAll() }
             }
           }
         }
@@ -240,7 +221,14 @@ Item {
           font.family: Style.font.menuFamily
           font.pixelSize: Style.font.heading
         }
-        Action { width: form.width; label: strings.t(root.editing ? "update" : "save"); selected: true; onPressed: root.submit() }
+        Button {
+          width: form.width
+          height: root.rowHeight
+          text: strings.t(root.editing ? "update" : "save")
+          bordered: true
+          selected: true
+          onClicked: root.submit()
+        }
       }
     }
   }

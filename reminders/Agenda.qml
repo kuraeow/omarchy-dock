@@ -185,7 +185,6 @@ Panel {
                     id: closeButton
                     iconText: "󰅖"
                     tooltipText: words.t(row.confirming ? "cancel" : "delete")
-                    hoverColor: Commons.Color.accent
                     enabled: !remove.running
                     onClicked: { if (row.confirming) root.pending = ""; else root.cancel(row.modelData.unit) }
                   }
