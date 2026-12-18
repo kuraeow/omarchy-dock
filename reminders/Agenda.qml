@@ -175,12 +175,15 @@ Panel {
                   id: controls
                   anchors.right: parent.right
                   PanelActionButton {
-                    iconText: row.confirming ? "✓" : "󰏫"
+                    iconText: row.confirming ? "󰄬" : "󰏫"
+                    size: closeButton.size
+                    fontSize: Math.round(Style.font.icon * 0.85)
                     tooltipText: words.t(row.confirming ? "delete" : "edit")
                     onClicked: { if (row.confirming) root.cancel(row.modelData.unit); else root.edit(row.modelData) }
                   }
                   PanelActionButton {
-                    iconText: "×"
+                    id: closeButton
+                    iconText: "󰅖"
                     tooltipText: words.t(row.confirming ? "cancel" : "delete")
                     hoverColor: Commons.Color.accent
                     enabled: !remove.running
