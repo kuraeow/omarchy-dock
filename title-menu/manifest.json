@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "kuraeow.title-menu",
+  "name": "Window layout menu",
+  "author": "kuraeow",
+  "version": "1.0.0",
+  "description": "Right-click the tile button to arrange the window.",
+  "kinds": ["service"],
+  "entryPoints": { "service": "Service.qml" }
+}

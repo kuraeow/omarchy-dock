@@ -1,0 +1,20 @@
+{
+  "split": "Rotate split",
+  "tile": "Return to tiling",
+  "float": "Float window",
+  "swap": "Swap with window",
+  "workspace": "Move to workspace",
+  "pin": "Keep on top",
+  "unpin": "Unpin window",
+  "maximize": "Maximize",
+  "restore": "Restore size",
+  "full": "Full screen",
+  "minimize": "Minimize",
+  "close": "Close window",
+  "back": "Back",
+  "left": "To the left",
+  "right": "To the right",
+  "up": "Above",
+  "down": "Below",
+  "slot": "Workspace %1"
+}
