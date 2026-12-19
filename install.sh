@@ -28,7 +28,11 @@ jq -e --arg id "$id" '.id == $id and .omarchy.clonedFrom == "omarchy.dock"' "$tm
 if [[ $1 == --check ]]; then
   "$here/titlebars.sh" --check
   echo "Патч применился во временной папке."
-  if [[ -d "$target" ]]; then diff -qr "$tmp/$id" "$target" && echo "Установленная копия совпадает." || exit 1; fi
+  if [[ -d "$target" ]]; then
+    diff -qr "$tmp/$id" "$target"
+    "$here/dock-minimize.sh" --check
+    echo "Установленная копия и правило сворачивания совпадают."
+  fi
   exit 0
 fi
 for cmd in omarchy-shell omarchy-plugin-list omarchy-plugin-enable omarchy; do
@@ -49,6 +53,7 @@ for attempt in {1..50}; do
   sleep 0.1
 done
 omarchy-plugin-enable "$id"
+"$here/dock-minimize.sh" --install
 omarchy restart shell
 for attempt in {1..50}; do
   if omarchy-plugin-list --json 2>/dev/null | jq -e --arg id "$id" '
