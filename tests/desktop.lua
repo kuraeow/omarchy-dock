@@ -157,6 +157,45 @@ switch.restore(music, "1")
 assert(browser.workspace == hidden and focused == "music")
 assert(chat.workspace.id == 1 and music.workspace.id == 1)
 
+-- A single tile also steals the floating owner's mode. Round-trip both
+-- windows through the real move handler, keeping ordinary overlays visible.
+do
+  local oldTag, oldHas, oldFull = hl.dsp.window.tag, o.has_tag, hl.dsp.window.fullscreen
+  local normal = window("normal", 2, true)
+  windows = {browser, chat, normal}
+  browser.stable_id, chat.stable_id = "browser", "chat"
+  browser.workspace, chat.workspace = ws, ws
+  local tags = {}
+  hl.dsp.window.tag = function(a)
+    tags[a.window] = tags[a.window] or {}
+    tags[a.window][a.tag:sub(2)] = a.tag:sub(1,1) == "+"
+  end
+  o.has_tag = function(w, key) return tags[w] and tags[w][key] end
+  hl.dsp.window.fullscreen = function(a)
+    a.window.fullscreen = a.action == "unset" and 0 or (a.mode == "maximized" and 1 or 2)
+  end
+  hl.dsp.window.move = function(a)
+    local w = a.window
+    w.workspace = a.workspace == hidden.name and hidden or ws
+    if w.workspace == ws then handlers["window.move_to_workspace"](w, ws) end
+  end
+  hl.dsp.focus = function(a)
+    for _, w in ipairs(windows) do w.active = w == a.window end
+  end
+  browser.fullscreen = 1
+  switch.restore(chat, "1")
+  assert(browser.workspace == hidden and chat.active and normal.workspace.id == 1)
+  chat.fullscreen = 2
+  switch.restore(browser, "1")
+  pending()
+  assert(browser.active and browser.fullscreen == 1 and chat.workspace == hidden)
+  switch.restore(chat, "1")
+  pending()
+  assert(chat.active and chat.fullscreen == 2 and browser.workspace == hidden)
+  assert(normal.workspace.id == 1)
+  hl.dsp.window.tag, o.has_tag, hl.dsp.window.fullscreen = oldTag, oldHas, oldFull
+end
+
 -- Hide an inactive floating window by address without stealing focus.
 local overlay = window("overlay", 1, true)
 local owner = window("owner", 0, true)

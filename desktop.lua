@@ -316,18 +316,25 @@ local function activate(w, id, fromDock)
   local rejoin = returning and not w.floating and placement(w, id)
   local returningTile = returning and not w.floating and (fromDock or rejoin)
   local mosaic = (tiled(w) and count >= 2) or (returningTile and count >= 1)
-  if mosaic then
-    -- Hyprland normally hands fullscreen to the next focused tile.
+  -- Even a lone tile takes fullscreen from a floating owner on focus.
+  -- A restored maximized window also needs the workspace's only slot.
+  local restoringMode = returning and (o.has_tag(w, marker .. "maximized")
+    or o.has_tag(w, marker .. "fullscreen"))
+  local toTile = not w.floating and (not returning or fromDock or count < 2
+    or rejoin or o.has_tag(w, marker .. "member"))
+  if toTile or restoringMode then
     for _, other in ipairs(windows) do
       if not other.pinned and other.address ~= w.address and (other.fullscreen or 0) > 0 then
-        if other.floating then
+        if other.floating or (restoringMode and count == 1 and not toTile) then
           minimize(other, id, "overlay", false, not returning and w or nil)
-        else
+        elseif mosaic or restoringMode then
           local mode = other.fullscreen == 1 and "maximized" or "fullscreen"
           hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "unset", window = other }))
         end
       end
     end
+  end
+  if mosaic then
     -- Only focus the tile after the fullscreen owner has stepped aside.
     for _, other in ipairs(windows) do
       if other.floating and not other.pinned and other.workspace
@@ -338,7 +345,7 @@ local function activate(w, id, fromDock)
   end
   if w.workspace.name == hidden then
     -- Avoid splitting an existing tile when restoring an unrelated window.
-    if not fromDock and count >= 2 and not w.floating and not o.has_tag(w, marker .. "member") and not rejoin then
+    if not w.floating and not toTile then
       hl.dispatch(hl.dsp.window.float({ action = "on", window = w }))
     end
     restore(w, id)
