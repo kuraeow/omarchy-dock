@@ -11,6 +11,8 @@ OverlayWindow {
   required property var dock
   property var addresses: []
   property int selected: 0
+  property int groupStart: 0
+  property int groupSize: 0
   readonly property int cell: Style.space(76)
   readonly property int pad: Style.space(18)
   readonly property color ink: Commons.Color.popups.text
@@ -25,8 +27,7 @@ OverlayWindow {
       return {
         name: name,
         title: app && app.title ? app.title : name,
-        icon: dock.iconFor({ key: entry ? entry.id : (app ? app.appId : ""), windows: [] }),
-        minimized: !!(w && w.workspace && w.workspace.name === "special:minimized")
+        icon: dock.iconFor({ key: entry ? entry.id : (app ? app.appId : ""), windows: [] })
       }
     })
   }
@@ -46,6 +47,8 @@ OverlayWindow {
       if (parts[1] === "close") { panel.addresses = []; return }
       panel.addresses = parts[2].split(",")
       panel.selected = Number(parts[1]) - 1
+      panel.groupStart = Number(parts[3] || 1) - 1
+      panel.groupSize = Number(parts[4] || 0)
     }
   }
 
@@ -90,7 +93,18 @@ OverlayWindow {
         width: parent.width
         height: panel.cell
         clip: true
+        Rectangle {
+          visible: panel.groupSize > 1
+          x: icons.x + panel.groupStart * panel.cell
+          width: panel.groupSize * panel.cell
+          height: parent.height
+          color: Qt.alpha(panel.ink, 0.055)
+          border.color: Qt.alpha(panel.ink, 0.48)
+          border.width: Style.space(1)
+          radius: Style.cornerRadius
+        }
         Row {
+          id: icons
           x: width <= parent.width ? (parent.width - width) / 2 :
              Math.max(parent.width - width, Math.min(0, parent.width / 2 - (panel.selected + 0.5) * panel.cell))
           Repeater {
@@ -102,7 +116,7 @@ OverlayWindow {
               height: width
               Rectangle {
                 anchors.fill: parent
-                anchors.margins: Style.space(3)
+                anchors.margins: Style.space(6)
                 visible: index === panel.selected
                 radius: Style.cornerRadius
                 color: Style.selectedFillFor(panel.ink, Commons.Color.accent)
@@ -111,22 +125,12 @@ OverlayWindow {
               }
               Image {
                 anchors.centerIn: parent
-                anchors.verticalCenterOffset: -Style.space(2)
                 width: Style.space(42)
                 height: width
                 sourceSize: Qt.size(width * 2, height * 2)
                 fillMode: Image.PreserveAspectFit
                 source: modelData.icon
                 mipmap: true
-              }
-              Rectangle {
-                visible: modelData.minimized
-                width: Style.space(14)
-                height: Style.space(2)
-                color: panel.ink
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: Style.space(10)
               }
             }
           }

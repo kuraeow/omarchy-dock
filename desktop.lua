@@ -16,7 +16,7 @@ end
 
 local function focus(w)
   hl.dispatch(hl.dsp.focus({ window = w }))
-  hl.dispatch(hl.dsp.window.alter_zorder({ window = w, mode = "top" }))
+  if w.floating then hl.dispatch(hl.dsp.window.alter_zorder({ window = w, mode = "top" })) end
 end
 
 local function workspace()
@@ -52,7 +52,7 @@ end
 -- An individual restore (including a click on the dock) leaves the batch.
 hl.on("window.move_to_workspace", function(w, dest)
   if not w or not dest or dest.name == hidden then return end
-  if not o.has_tag(w, marker .. "member") then return end
+  if not o.has_tag(w, marker .. "member") and not o.has_tag(w, marker .. "overlay") then return end
   local repin = o.has_tag(w, marker .. "pinned")
   local mode = o.has_tag(w, marker .. "maximized") and "maximized"
     or o.has_tag(w, marker .. "fullscreen") and "fullscreen"
@@ -68,6 +68,28 @@ hl.on("window.move_to_workspace", function(w, dest)
     end, { type = "oneshot", timeout = 1 })
   end
 end)
+
+local function minimize(w, id, kind, focused, next_focus)
+  clear_marks(w)
+  for _, t in ipairs(w.tags or {}) do
+    if t:sub(1, #origin) == origin and t ~= origin .. id then tag(w, "-" .. t) end
+  end
+  tag(w, "+" .. origin .. id)
+  tag(w, "+" .. marker .. kind)
+  if focused then tag(w, "+" .. marker .. "focused") end
+  -- Only one window can own fullscreen on the shared hidden workspace.
+  if (w.fullscreen or 0) > 0 then
+    local mode = w.fullscreen == 1 and "maximized" or "fullscreen"
+    tag(w, "+" .. marker .. mode)
+    hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "unset", window = w }))
+  end
+  if w.pinned then
+    tag(w, "+" .. marker .. "pinned")
+    hl.dispatch(hl.dsp.window.pin({ window = w }))
+  end
+  if next_focus then focus(next_focus) end
+  move(w, hidden)
+end
 
 function M.desktop()
   local id = workspace()
@@ -89,30 +111,65 @@ function M.desktop()
   -- Move the focused window last to keep it first in the focus history.
   for i = #windows, 1, -1 do
     local w = windows[i]
-    clear_marks(w)
-    for _, t in ipairs(w.tags or {}) do
-      if t:sub(1, #origin) == origin and t ~= origin .. id then tag(w, "-" .. t) end
-    end
-    tag(w, "+" .. origin .. id)
-    tag(w, "+" .. marker .. "member")
-    if w == windows[1] then tag(w, "+" .. marker .. "focused") end
-    -- Only one window can own fullscreen on the shared hidden workspace.
-    if (w.fullscreen or 0) > 0 then
-      local mode = w.fullscreen == 1 and "maximized" or "fullscreen"
-      tag(w, "+" .. marker .. mode)
-      hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "unset", window = w }))
-    end
-    if w.pinned then
-      tag(w, "+" .. marker .. "pinned")
-      hl.dispatch(hl.dsp.window.pin({ window = w }))
-    end
-    move(w, hidden)
+    minimize(w, id, "member", i == 1)
   end
   if #windows > 0 then hl.dispatch(hl.dsp.focus({ workspace = id })) end
 end
 
 local function emit(data)
   hl.dispatch(hl.dsp.event("kuraeow-switch:" .. data))
+end
+
+local function tiled(w)
+  return w.workspace.name ~= hidden and not w.floating
+end
+
+-- Keep the tile block contiguous without changing the quick-switch target.
+local function grouped(windows)
+  local tiles, rest, first = {}, {}, nil
+  for i, w in ipairs(windows) do
+    if tiled(w) then
+      first = first or i
+      table.insert(tiles, w)
+    else
+      table.insert(rest, w)
+    end
+  end
+  if #tiles < 2 then return windows, 0, 0 end
+  if first == 1 and not tiled(windows[2]) then
+    table.insert(tiles, table.remove(tiles, 1))
+  end
+  for i, w in ipairs(tiles) do table.insert(rest, first + i - 1, w) end
+  return rest, first, #tiles
+end
+
+local function activate(w, id)
+  local windows = candidates(id, false)
+  local count = 0
+  for _, other in ipairs(windows) do
+    if tiled(other) then count = count + 1 end
+  end
+  if count >= 2 and tiled(w) then
+    -- Hyprland normally hands fullscreen to the next focused tile.
+    for _, other in ipairs(windows) do
+      if (other.fullscreen or 0) > 0 then
+        if other.floating then
+          minimize(other, id, "overlay", false, w)
+        else
+          local mode = other.fullscreen == 1 and "maximized" or "fullscreen"
+          hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "unset", window = other }))
+        end
+      end
+    end
+  end
+  if w.workspace.name == hidden then
+    -- Avoid splitting an existing tile when restoring an unrelated window.
+    if count >= 2 and not w.floating and not o.has_tag(w, marker .. "member") then
+      hl.dispatch(hl.dsp.window.float({ action = "on", window = w }))
+    end
+    move(w, id)
+  end
+  focus(w)
 end
 
 function M.finish(cancel)
@@ -123,8 +180,7 @@ function M.finish(cancel)
   if cancel or workspace() ~= s.id then return end
   for _, w in ipairs(candidates(s.id, true)) do
     if w.address == s.addresses[s.index] and w.stable_id == s.ids[s.index] then
-      if w.workspace.name == hidden then move(w, s.id) end
-      focus(w)
+      activate(w, s.id)
       return
     end
   end
@@ -135,7 +191,9 @@ function M.step(delta)
   if not id then return end
   if not session or session.id ~= id then
     local s = { id = id, index = 0, addresses = {}, ids = {} }
-    for i, w in ipairs(candidates(id, true)) do
+    local windows, first, count = grouped(candidates(id, true))
+    s.group = ":" .. first .. ":" .. count
+    for i, w in ipairs(windows) do
       s.addresses[i], s.ids[i] = w.address, w.stable_id
       if w.active then s.index = i end
     end
@@ -145,7 +203,7 @@ function M.step(delta)
   end
   local s = session
   s.index = (s.index - 1 + delta) % #s.addresses + 1
-  emit(s.index .. ":" .. table.concat(s.addresses, ","))
+  emit(s.index .. ":" .. table.concat(s.addresses, ",") .. s.group)
 end
 
 o.kuraeowDesktop = M
