@@ -50,9 +50,139 @@ local function clear_marks(w)
   end
 end
 
+-- The move event already names the hidden workspace, but geometry still
+-- describes the old split. Keep a snapshot until the window leaves the dock.
+local slots, batch_order = {}, {}
+local function rect(w)
+  return { x = w.at.x, y = w.at.y, r = w.at.x + w.size.x, b = w.at.y + w.size.y }
+end
+
+local function remember(w)
+  if w.floating or (w.fullscreen or 0) ~= 0 then return end
+  local id
+  for _, t in ipairs(w.tags or {}) do
+    id = t:match("^omarchy%-minimized%-from%-(%d+)$")
+    if id then break end
+  end
+  if not id then return end
+  local old = {}
+  for _, v in ipairs(candidates(id, false)) do
+    if not v.floating and v.workspace.tiled_layout == "dwindle" then
+      old[v.stable_id] = rect(v)
+    end
+  end
+  if next(old) then slots[w.stable_id] = { id = id, box = rect(w), peers = old } end
+end
+
+hl.on("window.close", function(w)
+  if w and w.stable_id then slots[w.stable_id], batch_order[w.stable_id] = nil, nil end
+end)
+
+local function union(a, b)
+  return { x = math.min(a.x, b.x), y = math.min(a.y, b.y),
+    r = math.max(a.r, b.r), b = math.max(a.b, b.b) }
+end
+
+local function near(a, b) return math.abs(a-b) <= 2 end
+local function same(a, b)
+  return near(a.x, b.x) and near(a.y, b.y) and near(a.r, b.r) and near(a.b, b.b)
+end
+
+-- Dwindle uses twice the leading child's share. Include the gap and titlebar
+-- in both cells, since client sizes exclude them.
+local function split(a, b)
+  local horizontal = near(a.y, b.y) and near(a.b, b.b)
+  local vertical = near(a.x, b.x) and near(a.r, b.r)
+  if not horizontal and not vertical then return end
+  local lo, hi = horizontal and "x" or "y", horizontal and "r" or "b"
+  local first = a[lo] < b[lo]
+  if not first then a, b = b, a end
+  local gap = b[lo] - a[hi]
+  if gap < 0 then return end
+  return { dir = horizontal and (first and "l" or "r") or (first and "u" or "d"),
+    ratio = 2 * (b[lo] - a[lo]) / (b[hi] - a[lo] + gap), first = first, horizontal = horizontal,
+    span = b[hi] - a[lo] + gap, edge = a[hi], start = b[lo] }
+end
+
+local function placement(w, id)
+  local s = slots[w.stable_id]
+  if not s or s.id ~= id or w.floating or workspace() ~= id then return end
+  local peers = {}
+  for _, v in ipairs(candidates(id, false)) do
+    if not v.floating then
+      local old = s.peers[v.stable_id]
+      if not old or v.workspace.tiled_layout ~= "dwindle" or (v.fullscreen or 0) ~= 0 then return end
+      table.insert(peers, { window = v, old = old, now = rect(v) })
+    end
+  end
+  for _, p in ipairs(peers) do
+    if same(union(s.box, p.old), p.now) then
+      local leaf = split(s.box, p.old)
+      if leaf then return p.window, leaf end
+    end
+  end
+  -- The large tile opposite a pair was removed. Recreate the pair as a
+  -- branch, then lift the restored window to the root of the three tiles.
+  if #peers ~= 2 then return end
+  local a, b = peers[1], peers[2]
+  local pair = union(a.old, b.old)
+  local root, inner, now = split(s.box, pair), split(a.old, b.old), split(a.now, b.now)
+  if not root or not inner or not now or not same(union(s.box, pair), union(a.now, b.now)) then return end
+  if inner.first ~= now.first or inner.horizontal ~= now.horizontal then return end
+  if not inner.first then a, b = b, a end
+  return a.window, split(b.old, a.old), root
+end
+
+local function restore(w, id)
+  local anchor, leaf, root = placement(w, id)
+  if not anchor then move(w, id); return end
+  local function layout(msg) hl.dispatch(hl.dsp.layout(msg)) end
+  local function ratio(node, window, first)
+    local function set(value) layout(string.format("splitratio %.8f exact", value)) end
+    set(node.ratio)
+    -- Inner and outer gaps differ. Correct rounding against the actual
+    -- client edge so repeated restores never accumulate that difference.
+    local box = rect(window)
+    local delta = first and (node.edge - (node.horizontal and box.r or box.b))
+      or (node.start - (node.horizontal and box.x or box.y))
+    if delta ~= 0 and math.abs(delta) < node.span / 4 then
+      set(node.ratio + 2 * delta / node.span)
+    end
+  end
+  local previous = hl.get_config("dwindle:use_active_for_splits")
+  -- Direct this one insertion at the sibling, independent of cursor position.
+  if not previous then hl.config({ dwindle = { use_active_for_splits = true } }) end
+  local ok, err = pcall(function()
+    focus(anchor)
+    layout("preselect " .. leaf.dir)
+    move(w, id)
+  end)
+  if not previous then hl.config({ dwindle = { use_active_for_splits = false } }) end
+  layout("preselect none")
+  if not ok then error(err) end
+  if w.floating or not w.workspace or tostring(w.workspace.id) ~= id then return end
+  focus(w)
+  if root then
+    layout("movetoroot address:" .. w.address .. (root.first and "" or " unstable"))
+    if root.horizontal ~= leaf.horizontal then layout("togglesplit") end
+    ratio(root, w, root.first)
+    focus(anchor)
+  end
+  if root then ratio(leaf, anchor, true) else ratio(leaf, w, leaf.first) end
+end
+
+function M.restore(w, id)
+  if w and w.workspace and w.workspace.name == hidden and workspace() == id then
+    restore(w, id)
+    focus(w)
+  end
+end
+
 -- An individual restore (including a click on the dock) leaves the batch.
 hl.on("window.move_to_workspace", function(w, dest)
-  if not w or not dest or dest.name == hidden then return end
+  if not w or not dest then return end
+  if dest.name == hidden then remember(w); return end
+  slots[w.stable_id], batch_order[w.stable_id] = nil, nil
   if not o.has_tag(w, marker .. "member") and not o.has_tag(w, marker .. "overlay") then return end
   local repin = o.has_tag(w, marker .. "pinned")
   local mode = o.has_tag(w, marker .. "maximized") and "maximized"
@@ -103,7 +233,11 @@ function M.desktop()
     end
   end
   if #batch > 0 then
-    for i = #batch, 1, -1 do move(batch[i], id) end
+    -- Rebuild the splits in reverse removal order.
+    table.sort(batch, function(a, b)
+      return (batch_order[a.stable_id] or 0) < (batch_order[b.stable_id] or 0)
+    end)
+    for _, w in ipairs(batch) do restore(w, id) end
     focus(active or batch[1])
     return
   end
@@ -112,6 +246,7 @@ function M.desktop()
   -- Move the focused window last to keep it first in the focus history.
   for i = #windows, 1, -1 do
     local w = windows[i]
+    batch_order[w.stable_id] = i
     minimize(w, id, "member", i == 1)
   end
   if #windows > 0 then hl.dispatch(hl.dsp.focus({ workspace = id })) end
@@ -169,10 +304,10 @@ local function activate(w, id)
   end
   if w.workspace.name == hidden then
     -- Avoid splitting an existing tile when restoring an unrelated window.
-    if count >= 2 and not w.floating and not o.has_tag(w, marker .. "member") then
+    if count >= 2 and not w.floating and not o.has_tag(w, marker .. "member") and not placement(w, id) then
       hl.dispatch(hl.dsp.window.float({ action = "on", window = w }))
     end
-    move(w, id)
+    restore(w, id)
   end
   focus(w)
 end

@@ -1,10 +1,11 @@
 -- Run with lua tests/desktop.lua from the repository root.
 local windows, event, pending, held
+local handlers = {}
 o = { rebind = function() end, has_tag = function(w, tag) return w.origin == tag end }
 hl = {
   timer = function(callback) pending = callback end,
   is_key_down = function() return held end,
-  bind = function() end, on = function() end,
+  bind = function() end, on = function(name, fn) handlers[name] = fn end,
   get_active_workspace = function() return { id = 1 } end,
   get_windows = function() return windows end,
   dsp = { event = function(data) return data end },
@@ -93,3 +94,41 @@ switch.pick(token, 3)
 assert(focused == "C" and event == "kuraeow-switch:close")
 switch.finish(false)
 assert(focused == "C")
+
+-- Simulate Hyprland's move event before the remaining tile expands.
+local ws = { id = 1, name = "1", tiled_layout = "dwindle" }
+local hidden = { id = -99, name = "special:minimized" }
+local function tile(name, x, width)
+  local w = window(name, 1, false)
+  w.workspace, w.stable_id = ws, name
+  w.at, w.size = {x = x, y = 50}, {x = width, y = 900}
+  return w
+end
+local use_active = false
+hl.get_config = function() return use_active end
+hl.config = function(opts) use_active = opts.dwindle.use_active_for_splits end
+for _, scenario in ipairs({"normal", "closed", "moved", "replaced", "resized"}) do
+  local left, right = tile("left", 10, 650), tile("right", 670, 330)
+  windows = {left, right}
+  right.workspace, right.tags = hidden, {"omarchy-minimized-from-1"}
+  handlers["window.move_to_workspace"](right, hidden)
+  left.size.x = 990
+  if scenario == "closed" then windows = {right}
+  elseif scenario == "moved" then left.workspace = {id = 2}
+  elseif scenario == "replaced" then windows[1] = tile("new", 10, 990)
+  elseif scenario == "resized" then left.size.x = 720 end
+  local commands = {}
+  hl.dsp.layout = function(msg) table.insert(commands, msg) end
+  hl.dsp.window.move = function(args)
+    assert(args.window == right and args.workspace == "1")
+    right.workspace = ws
+    handlers["window.move_to_workspace"](right, ws)
+  end
+  switch.restore(right, "1")
+  assert(not use_active and focused == "right" and right.workspace == ws)
+  if scenario == "normal" then
+    assert(commands[1] == "preselect r" and commands[3] == "splitratio 1.32000000 exact")
+  else
+    assert(#commands == 0, scenario)
+  end
+end
