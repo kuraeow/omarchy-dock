@@ -42,3 +42,32 @@ switch.finish(true)
 windows = {window("app", 0, true), window("A", 1, false), window("B", 2, false)}
 step(1, "2:app,A,B:2:2")
 switch.finish(true)
+
+-- Only committing a tile in a mosaic should hide unpinned overlays.
+local noop = function() end
+hl.dsp.focus = noop
+hl.dsp.window = {
+  tag = noop, alter_zorder = noop,
+  fullscreen = function(args) args.window.fullscreen = 0 end,
+  move = function(args)
+    assert(args.workspace == "special:minimized" and not args.window.pinned)
+    args.window.workspace = { name = args.workspace }
+  end,
+}
+local function commit()
+  switch.step(1)
+  switch.finish(false)
+end
+local chrome, vpn, pin = window("chrome", 0, true), window("vpn", 3, true), window("pin", 4, true)
+chrome.fullscreen, pin.pinned = 1, true
+windows = {chrome, window("A", 1, false), window("B", 2, false), vpn, pin}
+commit()
+assert(chrome.workspace.name == "special:minimized" and vpn.workspace.name == "special:minimized")
+assert(pin.workspace.id == 1 and windows[2].workspace.id == 1 and windows[3].workspace.id == 1)
+for _, tiles in ipairs({0, 1, 2}) do
+  windows = {window("app", 0, true), window("vpn", 1, true)}
+  for n = 1, tiles do table.insert(windows, window("tile"..n, n + 1, false)) end
+  if tiles == 1 then windows[2].focus_history_id = 3 end
+  commit()
+  for _, w in ipairs(windows) do assert(w.workspace.id == 1) end
+end

@@ -149,13 +149,20 @@ local function activate(w, id)
   if count >= 2 and tiled(w) then
     -- Hyprland normally hands fullscreen to the next focused tile.
     for _, other in ipairs(windows) do
-      if (other.fullscreen or 0) > 0 then
+      if not other.pinned and (other.fullscreen or 0) > 0 then
         if other.floating then
           minimize(other, id, "overlay", false, w)
         else
           local mode = other.fullscreen == 1 and "maximized" or "fullscreen"
           hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "unset", window = other }))
         end
+      end
+    end
+    -- Only focus the tile after the fullscreen owner has stepped aside.
+    for _, other in ipairs(windows) do
+      if other.floating and not other.pinned and other.workspace
+          and tostring(other.workspace.id) == id then
+        minimize(other, id, "overlay", false)
       end
     end
   end
