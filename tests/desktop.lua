@@ -1,11 +1,17 @@
 -- Run with lua tests/desktop.lua from the repository root.
 local windows, event, pending, held
-local handlers = {}
+local handlers, buttons = {}, {}
 o = { rebind = function() end, has_tag = function(w, tag) return w.origin == tag end }
 hl = {
   timer = function(callback) pending = callback end,
   is_key_down = function() return held end,
-  window_rule = function() end, bind = function() end, on = function(name, fn) handlers[name] = fn end,
+  window_rule = function() end, bind = function(key, fn, opts)
+    if key:match("^mouse:") then
+      assert(opts.non_consuming and opts.transparent)
+      buttons[key] = fn
+    end
+  end,
+  on = function(name, fn) handlers[name] = fn end,
   get_active_workspace = function() return { id = 1 } end,
   get_windows = function() return windows end,
   dsp = { event = function(data) return data end },
@@ -172,3 +178,34 @@ hl.dsp.focus = function() error("inactive minimize stole focus") end
 switch.hide("overlay")
 assert(overlay.workspace == hidden and owner.workspace.id == 1)
 switch.hide("overlay")
+
+-- Hyprland raises the clicked owner after the binding runs. Repair only if
+-- it is still maximized, focused and covered at the end of the event.
+owner.fullscreen = 1
+overlay.workspace = owner.workspace
+overlay.allowed_over_fullscreen = true
+local screen = { id = 1, active = true, fullscreen_window = owner }
+hl.get_monitor_at_cursor = function() return { active_workspace = screen } end
+hl.get_workspace_windows = function() return {owner, overlay} end
+local repairs = 0
+hl.dsp.window.alter_zorder = function(args)
+  assert(args.window == owner and args.mode == "bottom")
+  repairs = repairs + 1
+end
+for _, key in ipairs({"mouse:272", "mouse:273", "mouse:274"}) do
+  buttons[key]()
+  pending()
+end
+assert(repairs == 3)
+buttons["mouse:272"]()
+owner.active = false
+pending()
+owner.active = true
+overlay.allowed_over_fullscreen = false
+buttons["mouse:272"]()
+pending()
+overlay.allowed_over_fullscreen = true
+buttons["mouse:272"]()
+owner.fullscreen = 0
+pending()
+assert(repairs == 3)

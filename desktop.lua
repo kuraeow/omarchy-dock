@@ -425,3 +425,30 @@ end
 for _, chord in ipairs({ "ALT + Escape", "ALT + SHIFT + Escape" }) do
   hl.bind(chord, function() M.finish(true) end, { non_consuming = true })
 end
+
+-- Hyprland 0.57 raises a maximized floating window on pointer press even
+-- though the renderer still paints allowed floating windows above it.
+-- Repair hit testing after the native press without consuming it or changing
+-- focus. Lowering the owner preserves the relative order of all overlays.
+local function keepOverlaysClickable()
+  local monitor = hl.get_monitor_at_cursor()
+  local ws = monitor and monitor.active_workspace
+  local owner = ws and ws.fullscreen_window
+  if not owner or not owner.floating or not ws.id or ws.id < 1 then return end
+  hl.timer(function()
+    if not owner.mapped or not owner.active or not owner.floating
+        or (owner.fullscreen or 0) == 0 or not owner.workspace
+        or owner.workspace.id ~= ws.id or not ws.active then return end
+    for _, w in ipairs(hl.get_workspace_windows(tostring(ws.id))) do
+      if w.address ~= owner.address and w.floating and w.mapped and not w.hidden
+          and w.allowed_over_fullscreen and not w.pinned then
+        hl.dispatch(hl.dsp.window.alter_zorder({ window = owner, mode = "bottom" }))
+        return
+      end
+    end
+  end, { type = "oneshot", timeout = 1 })
+end
+
+for _, button in ipairs({ "mouse:272", "mouse:273", "mouse:274" }) do
+  hl.bind(button, keepOverlaysClickable, { non_consuming = true, transparent = true })
+end
