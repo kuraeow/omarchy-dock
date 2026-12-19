@@ -1,12 +1,14 @@
 -- Run with lua tests/desktop.lua from the repository root.
-local windows, event
+local windows, event, pending, held
 o = { rebind = function() end, has_tag = function(w, tag) return w.origin == tag end }
 hl = {
+  timer = function(callback) pending = callback end,
+  is_key_down = function() return held end,
   bind = function() end, on = function() end,
   get_active_workspace = function() return { id = 1 } end,
   get_windows = function() return windows end,
   dsp = { event = function(data) return data end },
-  dispatch = function(data) event = data end,
+  dispatch = function(data) if data then event = data end end,
 }
 dofile("desktop.lua")
 local switch = o.kuraeowDesktop
@@ -16,7 +18,7 @@ local function window(name, rank, floating)
 end
 local function step(delta, expected)
   switch.step(delta)
-  assert(event == "kuraeow-switch:" .. expected, event)
+  assert(event:gsub(":%d+$", "") == "kuraeow-switch:" .. expected, event)
 end
 
 -- A more recently used floating or minimized app must not split the tile cycle.
@@ -71,3 +73,23 @@ for _, tiles in ipairs({0, 1, 2}) do
   commit()
   for _, w in ipairs(windows) do assert(w.workspace.id == 1) end
 end
+
+local focused
+hl.dsp.focus = function(args) focused = args.window.address end
+windows = {window("A", 0, true), window("B", 1, true), window("C", 2, true)}
+switch.step(1)
+local stale = pending
+local old = tonumber(event:match(":(%d+)$"))
+pending()
+assert(focused == "B" and event == "kuraeow-switch:close")
+switch.step(1)
+local token = tonumber(event:match(":(%d+)$"))
+stale()
+switch.pick(old, 1)
+held = true
+pending()
+assert(event ~= "kuraeow-switch:close")
+switch.pick(token, 3)
+assert(focused == "C" and event == "kuraeow-switch:close")
+switch.finish(false)
+assert(focused == "C")

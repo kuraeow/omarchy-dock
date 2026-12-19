@@ -5,6 +5,7 @@ local hidden = "special:minimized"
 local marker = "kuraeow-desktop-"
 local origin = "omarchy-minimized-from-"
 local session
+local serial = 0
 
 local function tag(w, value)
   hl.dispatch(hl.dsp.window.tag({ window = w, tag = value }))
@@ -190,6 +191,25 @@ function M.finish(cancel)
   end
 end
 
+-- A quick tap can release Alt before Tab. Hyprland may then skip the
+-- modifier release binding. Only watch the keys during this selection.
+local function watch_alt(s)
+  hl.timer(function()
+    if session ~= s then return end
+    if hl.is_key_down("Alt_L") or hl.is_key_down("Alt_R") then
+      watch_alt(s)
+    else
+      M.finish(false)
+    end
+  end, { type = "oneshot", timeout = 32 })
+end
+
+function M.pick(token, index)
+  if not session or token ~= serial or not session.addresses[index] then return end
+  session.index = index
+  M.finish(false)
+end
+
 function M.step(delta)
   local id = workspace()
   if not id then return end
@@ -203,11 +223,13 @@ function M.step(delta)
     end
     if #s.addresses == 0 then return end
     if s.index == 0 and delta < 0 then s.index = 1 end
+    serial = serial + 1
     session = s
+    watch_alt(s)
   end
   local s = session
   s.index = (s.index - 1 + delta) % #s.addresses + 1
-  emit(s.index .. ":" .. table.concat(s.addresses, ",") .. s.group)
+  emit(s.index .. ":" .. table.concat(s.addresses, ",") .. s.group .. ":" .. serial)
 end
 
 o.kuraeowDesktop = M

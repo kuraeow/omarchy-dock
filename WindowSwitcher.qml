@@ -32,20 +32,34 @@ OverlayWindow {
     })
   }
   readonly property var current: entries[selected] || null
-  shown: addresses.length > 0
+  property int token: 0
+  property bool revealed: false
+  shown: revealed && addresses.length > 0
+  Timer {
+    id: reveal
+    interval: 100
+    onTriggered: panel.revealed = panel.addresses.length > 0
+  }
+  function dismiss() {
+    reveal.stop()
+    revealed = false
+    addresses = []
+  }
   shownKeyboardFocus: WlrKeyboardFocus.None
   WlrLayershell.namespace: "kuraeow-window-switcher"
-  mask: Region {}
+  mask: Region { item: panel.shown ? card : null }
 
   Connections {
     target: Hyprland
     function onRawEvent(event) {
-      if (event.name === "configreloaded") panel.addresses = []
+      if (event.name === "configreloaded") panel.dismiss()
       if (event.name !== "custom") return
       var parts = String(event.data).split(":")
       if (parts[0] !== "kuraeow-switch") return
-      if (parts[1] === "close") { panel.addresses = []; return }
-      panel.addresses = parts[2].split(",")
+      if (parts[1] === "close") { panel.dismiss(); return }
+      if (!panel.addresses.length) reveal.restart()
+      panel.token = Number(parts[5])
+      if (panel.addresses.join(",") !== parts[2]) panel.addresses = parts[2].split(",")
       panel.selected = Number(parts[1]) - 1
       panel.groupStart = Number(parts[3] || 1) - 1
       panel.groupSize = Number(parts[4] || 0)
@@ -117,10 +131,10 @@ OverlayWindow {
               Rectangle {
                 anchors.fill: parent
                 anchors.margins: Style.space(6)
-                visible: index === panel.selected
+                visible: index === panel.selected || pointer.containsMouse
                 radius: Style.cornerRadius
                 color: Style.selectedFillFor(panel.ink, Commons.Color.accent)
-                border.width: Style.space(2)
+                border.width: index === panel.selected ? Style.space(2) : 0
                 border.color: Commons.Color.accent
               }
               Image {
@@ -131,6 +145,16 @@ OverlayWindow {
                 fillMode: Image.PreserveAspectFit
                 source: modelData.icon
                 mipmap: true
+              }
+              MouseArea {
+                id: pointer
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                  Quickshell.execDetached(["hyprctl", "eval",
+                    "o.kuraeowDesktop.pick(" + panel.token + "," + (index + 1) + ")"])
+                }
               }
             }
           }
