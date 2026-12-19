@@ -7,10 +7,11 @@ plugins="$HOME/.config/omarchy/plugins"
 target="$plugins/$id"
 config="$HOME/.config/omarchy/shell.json"
 case "${1:-}" in
+  --brightness) shift; exec "$here/brightness.sh" --install "$@" ;;
   --reminders) shift; exec "$here/reminders.sh" --install "$@" ;;
   --folio) shift; exec "$here/folio.sh" --install "$@" ;;
   ""|--check) ;;
-  *) echo "Usage: ./install.sh [--check|--folio|--reminders]" >&2; exit 2 ;;
+  *) echo "Usage: ./install.sh [--check|--folio|--reminders|--brightness]" >&2; exit 2 ;;
 esac
 [[ -f "$stock/manifest.json" ]] || { echo "Штатный док Omarchy не найден" >&2; exit 1; }
 tmp=$(mktemp -d)

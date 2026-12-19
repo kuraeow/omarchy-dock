@@ -1,0 +1,256 @@
+--- a/Panel.qml
++++ b/Panel.qml
+@@ -1,8 +1,9 @@
+ import QtQuick
+ import QtQuick.Controls
+ import Quickshell
+ import Quickshell.Io
++import Quickshell.Hyprland
+ import qs.Ui
+ import qs.Commons
+ import qs.Commons as Commons
+ import "Model.js" as Model
+@@ -22,9 +23,15 @@
+   property bool brightnessAvailable: false
+   property var brightnessLevels: ({})
+   property string pendingBrightnessMonitor: ""
+   property int pendingBrightnessPercent: 0
+-  property bool brightnessSetQueued: false
++  property int previewPercent: 0
++  property var queuedLevels: ({})
++  property var expectedLevels: ({})
++  property var retries: ({})
++  property int writeRevision: 0
++  property int readRevision: -1
++  property bool writingLevel: false
+   property string internalMonitor: ""
+   property string externalMonitor: ""
+   property string focusedMonitor: ""
+   property bool internalEnabled: false
+@@ -366,8 +373,9 @@
+
+   ShellIpc {
+     target: "omarchy.monitor"
+
++    function nudge(action: string): string { return root.nudge(action) }
+     function brightness(percent: string): string { return root.brightnessIpc(percent) }
+     function state(): string { return root.stateIpc() }
+     function open() { root.open() }
+     function close() { root.close() }
+@@ -393,29 +401,65 @@
+     root.brightnessLevels = levels
+     if (name === root.focusedMonitor) root.brightnessPercent = percent
+   }
+
++  // Use the live focus, not the monitor selected when the menu last opened.
++  function nudge(action) {
++    var monitor = Hyprland.focusedMonitor
++    var name = monitor ? monitor.name : ""
++    var level = brightnessOf(name)
++    if (!name || level < 0) {
++      refresh()
++      return "unavailable"
++    }
++    var target
++    if (action === "up") target = level + 1
++    else if (action === "down") target = level - 1
++    else if (action === "max") target = 100
++    else if (action === "min") target = 1
++    else return "invalid"
++    return applyStep(name, target)
++  }
++
++  function applyStep(name, target) {
++    var percent = Model.clampBrightness(target)
++    if (percent !== brightnessOf(name)) setDisplayBrightness(name, percent)
++    showBrightnessOsd(percent)
++    return String(percent)
++  }
++
+   function setDisplayBrightness(name, value) {
++    if (!name) return
+     var percent = Model.clampBrightness(value)
++    if (name === pendingBrightnessMonitor) brightnessDebounce.stop()
+     showBrightness(name, percent)
+-    root.pendingBrightnessMonitor = name
+     root.pendingBrightnessPercent = percent
+-
+-    if (setBrightnessProc.running) {
+-      root.brightnessSetQueued = true
+-      return
+-    }
+-
+-    root.brightnessSetQueued = false
++    settleBrightness.stop()
++    root.expectedLevels[name] = percent
++    root.retries[name] = 2
++    root.writeRevision++
++    root.queuedLevels[name] = percent
++    flushLevels()
++  }
++
++  // One writer for Omarchy's shared hardware lock. Retain just the latest
++  // absolute target per output, even if focus changes during a DDC write.
++  function flushLevels() {
++    if (writingLevel || writeGap.running) return
++    var name = Object.keys(queuedLevels)[0]
++    if (!name) return
++    var percent = queuedLevels[name]
++    delete queuedLevels[name]
++    writingLevel = true
+     setBrightnessProc.command = ["omarchy-brightness-display", "--no-osd", "--monitor", name, percent + "%"]
+     setBrightnessProc.running = true
+   }
+
+   function previewBrightness(name, value) {
+     var percent = Model.clampBrightness(value)
+     showBrightness(name, percent)
+     root.pendingBrightnessMonitor = name
+-    root.pendingBrightnessPercent = percent
++    root.previewPercent = percent
+     brightnessDebounce.restart()
+   }
+
+   function adjustBrightness(name, delta) {
+@@ -427,9 +471,10 @@
+   function showBrightnessOsd(percent) {
+     if (!bar || !bar.shell) return
+     bar.shell.summon("omarchy.osd", JSON.stringify({
+       icon: "brightness",
+-      value: percent
++      value: percent,
++      duration: 1800
+     }))
+   }
+
+   function normalizeScale(scale) {
+@@ -451,9 +496,26 @@
+       var display = parsed.displays[i]
+       if (display && display.enabled && typeof display.brightness === "number")
+         levels[display.name] = display.brightness
+     }
+-    root.brightnessLevels = levels
++    if (readRevision === writeRevision && !writingLevel && !brightnessDebounce.running) {
++      // A successful DDC command does not guarantee the monitor applied it.
++      // Only retry a still-connected output, and only after a quiet period.
++      for (var name in expectedLevels) {
++        var expected = expectedLevels[name]
++        if (levels[name] !== undefined && levels[name] !== expected && retries[name] > 0) {
++          retries[name]--
++          levels[name] = expected
++          queuedLevels[name] = expected
++        } else {
++          delete expectedLevels[name]
++          delete retries[name]
++        }
++      }
++      root.brightnessLevels = levels
++      if (levels[root.focusedMonitor] !== undefined) root.brightnessPercent = levels[root.focusedMonitor]
++      if (Object.keys(queuedLevels).length) Qt.callLater(root.flushLevels)
++    }
+
+     var shape = JSON.stringify(parsed.displays, function(key, value) { return key === "brightness" ? undefined : value })
+     if (shape === root.displaysJson) return
+     root.displaysJson = shape
+@@ -696,8 +758,9 @@
+     id: stateProc
+     command: ["omarchy-monitor-state"]
+     onRunningChanged: {
+       if (running) {
++        root.readRevision = root.writingLevel || writeGap.running || settleBrightness.running || brightnessDebounce.running ? -1 : root.writeRevision
+         root.readAfterActions = root.actionsDone
+       } else if (root.rereadState) {
+         root.rereadState = false
+         Qt.callLater(root.refresh)
+@@ -707,10 +770,12 @@
+       waitForEnd: true
+       onStreamFinished: {
+         var lines = String(text || "").split("\n")
+         var brightness = String(lines[0] || "").trim()
+-        root.brightnessAvailable = brightness !== "unavailable" && brightness !== ""
+-        root.brightnessPercent = root.brightnessAvailable ? Math.max(0, Math.min(100, parseInt(brightness, 10))) : 0
++        if (root.readRevision === root.writeRevision && !root.writingLevel && !brightnessDebounce.running) {
++          root.brightnessAvailable = brightness !== "unavailable" && brightness !== ""
++          root.brightnessPercent = root.brightnessAvailable ? Math.max(0, Math.min(100, parseInt(brightness, 10))) : 0
++        }
+         root.internalMonitor = String(lines[1] || "").trim()
+         root.externalMonitor = String(lines[2] || "").trim()
+         root.internalEnabled = String(lines[3] || "").trim() !== ""
+         root.focusedMonitor = String(lines[5] || "").trim()
+@@ -738,29 +803,45 @@
+   Timer {
+     id: brightnessDebounce
+     interval: 180
+     repeat: false
+-    onTriggered: root.setDisplayBrightness(root.pendingBrightnessMonitor, root.pendingBrightnessPercent)
++    onTriggered: root.setDisplayBrightness(root.pendingBrightnessMonitor, root.previewPercent)
+   }
+
+   Process {
+     id: setBrightnessProc
+     stdout: StdioCollector { waitForEnd: true }
+-    // Do NOT call refresh() after a brightness set completes. The local
+-    // level we just wrote is authoritative; re-reading via
+-    // `omarchy-brightness-display` races the hardware/driver and can
+-    // return an empty string, which the parser then coerces to 0 —
+-    // visible as a "bounce to zero" after h/l keypresses. External
+-    // brightness changes are still picked up by the 5s periodic refresh,
+-    // the open-time refresh, and Component.onCompleted.
+-    onRunningChanged: {
+-      if (running) return
+-      if (root.brightnessSetQueued) {
+-        root.setDisplayBrightness(root.pendingBrightnessMonitor, root.pendingBrightnessPercent)
+-      }
++    onExited: function(code) {
++      root.writingLevel = false
++      if (code !== 0) console.warn("Brightness write failed", code)
++      writeGap.restart()
++    }
++  }
++
++  Timer {
++    id: writeGap
++    interval: 100
++    onTriggered: {
++      if (Object.keys(root.queuedLevels).length) root.flushLevels()
++      else settleBrightness.restart()
+     }
+   }
+
++  // Reconcile with hardware once the monitor has settled, never on each key.
++  Timer {
++    id: settleBrightness
++    interval: 650
++    onTriggered: {
++      if (stateProc.running) settleBrightness.restart()
++      else if (!root.writingLevel && !brightnessDebounce.running) root.refresh()
++    }
++  }
++
++  Connections {
++    target: Quickshell
++    function onScreensChanged() { settleBrightness.restart() }
++  }
++
+   Timer {
+     id: mirrorRecheck
+     interval: 400
+     onTriggered: root.refresh()
+@@ -834,14 +915,14 @@
+     bar: root.bar
+     text: Quickshell.screens.length > 1 ? "󰍺" : "󰍹"
+     onPressed: function(b) { root.toggle() }
+     onWheelMoved: function(delta) {
+-      if (!root.brightnessAvailable) return
+       var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
+       root.wheelAccumulator = wheel.remainder
+       if (wheel.steps === 0) return
+-      root.setBrightness(root.brightnessPercent + wheel.steps * 5)
+-      root.showBrightnessOsd(root.brightnessPercent)
++      var monitor = Hyprland.focusedMonitor
++      var name = monitor ? monitor.name : root.focusedMonitor
++      if (root.brightnessOf(name) >= 0) root.applyStep(name, root.brightnessOf(name) + wheel.steps)
+     }
+   }
+
+   KeyboardPanel {
