@@ -188,6 +188,15 @@
      }
    }
 
+@@ -494,6 +528,8 @@
+     }
+   }
+
++  WindowSwitcher { dock: root }
++
+   AppGrid {
+     id: appGrid
+     appLibrary: root.appLibrary
 --- a/DockModel.js
 +++ b/DockModel.js
 @@ -43,12 +43,22 @@

@@ -24,6 +24,7 @@ if ! (cd "$tmp/$id" && git apply --no-index --whitespace=nowarn "$here/dock.patc
   echo "Патч несовместим с установленным доком. Настройки не изменены." >&2
   exit 1
 fi
+cp "$here/WindowSwitcher.qml" "$tmp/$id/"
 jq -e --arg id "$id" '.id == $id and .omarchy.clonedFrom == "omarchy.dock"' "$tmp/$id/manifest.json" >/dev/null
 if [[ $1 == --check ]]; then
   "$here/titlebars.sh" --check
@@ -31,7 +32,8 @@ if [[ $1 == --check ]]; then
   if [[ -d "$target" ]]; then
     diff -qr "$tmp/$id" "$target"
     "$here/dock-minimize.sh" --check
-    echo "Установленная копия и правило сворачивания совпадают."
+    "$here/desktop.sh" --check
+    echo "Док, правило сворачивания и горячие клавиши совпадают с проектом."
   fi
   exit 0
 fi
@@ -54,6 +56,7 @@ for attempt in {1..50}; do
 done
 omarchy-plugin-enable "$id"
 "$here/dock-minimize.sh" --install
+"$here/desktop.sh" --install
 omarchy restart shell
 for attempt in {1..50}; do
   if omarchy-plugin-list --json 2>/dev/null | jq -e --arg id "$id" '
