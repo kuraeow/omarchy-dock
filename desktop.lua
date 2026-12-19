@@ -124,7 +124,7 @@ local function tiled(w)
   return w.workspace.name ~= hidden and not w.floating
 end
 
--- Keep the tile block contiguous without changing the quick-switch target.
+-- Starting on a tile, visit its siblings before leaving the mosaic.
 local function grouped(windows)
   local tiles, rest, first = {}, {}, nil
   for i, w in ipairs(windows) do
@@ -136,9 +136,6 @@ local function grouped(windows)
     end
   end
   if #tiles < 2 then return windows, 0, 0 end
-  if first == 1 and not tiled(windows[2]) then
-    table.insert(tiles, table.remove(tiles, 1))
-  end
   for i, w in ipairs(tiles) do table.insert(rest, first + i - 1, w) end
   return rest, first, #tiles
 end
