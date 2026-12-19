@@ -209,3 +209,35 @@ buttons["mouse:272"]()
 owner.fullscreen = 0
 pending()
 assert(repairs == 3)
+
+-- During mapping the portal can lose input after its initial focus. Raise
+-- first so that pointer refocus does not steal the final keyboard focus.
+local picker = window("picker", 0, true)
+picker.class = "folio-chooser"
+picker.workspace = screen
+owner.fullscreen = 1
+local activeWindow, calls = nil, {}
+hl.get_active_window = function() return activeWindow end
+hl.dsp.window.alter_zorder = function(args)
+  assert(args.window == picker and args.mode == "top")
+  table.insert(calls, "raise")
+end
+hl.dsp.focus = function(args)
+  assert(args.window == picker)
+  table.insert(calls, "focus")
+end
+local function mapped(input, active)
+  activeWindow = active
+  calls = {}
+  picker.accepts_input, picker.allowed_over_fullscreen = true, true
+  handlers["window.open"](picker)
+  picker.accepts_input, picker.allowed_over_fullscreen = input, input
+  pending()
+  return table.concat(calls, ",")
+end
+assert(mapped(false, nil) == "raise,focus")
+assert(mapped(false, owner) == "raise,focus")
+assert(mapped(true, nil) == "")
+assert(mapped(false, overlay) == "")
+screen.fullscreen_window = nil
+assert(mapped(false, nil) == "")

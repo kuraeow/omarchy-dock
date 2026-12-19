@@ -452,3 +452,21 @@ end
 for _, button in ipairs({ "mouse:272", "mouse:273", "mouse:274" }) do
   hl.bind(button, keepOverlaysClickable, { non_consuming = true, transparent = true })
 end
+
+-- A portal dialog can initially get focus and then lose both input and
+-- permission to appear above the maximized window as mapping completes.
+-- Repair that specific state once, after Hyprland finishes mapping it.
+hl.on("window.open", function(w)
+  if not w or w.class ~= "folio-chooser" or not w.workspace then return end
+  local id = w.workspace.id
+  hl.timer(function()
+    if not w.mapped or w.hidden or not w.floating or not w.workspace
+        or w.workspace.id ~= id or not w.workspace.active or w.workspace.special
+        or (w.accepts_input and w.allowed_over_fullscreen) then return end
+    local owner = w.workspace.fullscreen_window
+    local active = hl.get_active_window()
+    if not owner or (active and active.address ~= owner.address and active.address ~= w.address) then return end
+    hl.dispatch(hl.dsp.window.alter_zorder({ window = w, mode = "top" }))
+    hl.dispatch(hl.dsp.focus({ window = w }))
+  end, { type = "oneshot", timeout = 20 })
+end)
