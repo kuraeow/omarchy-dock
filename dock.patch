@@ -77,12 +77,12 @@
  import qs.Commons
 +import qs.services as Services
  import "DockModel.js" as DockModel
- 
+
  // An app dock: pinned apps, running apps, and a grid of every app. A floating
 @@ -16,9 +17,21 @@
    property var shell: null
    property var manifest: null
- 
+
 -  readonly property var appLibrary: shell ? shell.appLibrary : null
 -  readonly property var dockConfig: shell && shell.shellConfig && shell.shellConfig.dock ? shell.shellConfig.dock : ({})
 -  readonly property var defaultDockConfig: shell && shell.defaultsConfig && shell.defaultsConfig.dock ? shell.defaultsConfig.dock : ({})
@@ -104,10 +104,36 @@
    readonly property string position: DockModel.normalizePosition(dockConfig.position)
    readonly property bool vertical: DockModel.isVertical(position)
    readonly property string visibility: DockModel.normalizeVisibility(dockConfig.visibility, dockConfig.autohide)
-@@ -198,14 +211,29 @@
+@@ -47,9 +60,15 @@
+   // A reorder shows at once rather than when the saved config comes back.
+   // Pins saved from outside the dock in another order, such as a reset to the
+   // defaults, take over from the session's order.
++  readonly property var savedPins: {
++    var appsRevision = DesktopEntries.applications.values.length
++    return DockModel.pinnedIds(dockConfig, defaultDockConfig, function(id) {
++      return !!DesktopEntries.byId(id)
++    })
++  }
+   property var pendingPins: null
+   onDockConfigChanged: {
+-    if (!pendingPins && !DockModel.orderKeepsPins(order, DockModel.pinnedIds(dockConfig, defaultDockConfig))) order = []
++    if (!pendingPins && !DockModel.orderKeepsPins(order, root.savedPins)) order = []
+     pendingPins = null
+   }
+
+@@ -90,7 +109,7 @@
+   // out until it is. Windows are matched to the desktop entry that claims them.
+   readonly property var items: {
+     var appsRevision = DesktopEntries.applications.values.length
+-    var pinned = (root.pendingPins || DockModel.pinnedIds(dockConfig, defaultDockConfig)).filter(function(id) {
++    var pinned = (root.pendingPins || root.savedPins).filter(function(id) {
+       return !!DesktopEntries.byId(id)
+     })
+
+@@ -198,14 +217,29 @@
      return item ? DesktopEntries.byId(item.key) : null
    }
- 
+
 +  property string defaultBrowserId: ""
 +  Process {
 +    command: ["omarchy-cmd-default-browser"]
@@ -134,7 +160,69 @@
 +    if (root.appLibrary) return root.appLibrary.iconSource(candidates)
      return Quickshell.iconPath("application-x-executable", true)
    }
- 
+
+@@ -297,7 +331,7 @@
+     appGrid.open()
+   }
+
+-  readonly property var pinnedKeys: root.pendingPins || DockModel.pinnedIds(root.dockConfig, root.defaultDockConfig)
++  readonly property var pinnedKeys: root.pendingPins || root.savedPins
+
+   function isPinned(key) {
+     return root.pinnedKeys.indexOf(key) >= 0
+@@ -318,7 +352,7 @@
+   // A reorder shows at once; the saved config catches up after.
+   function savePins(pins) {
+     root.pendingPins = pins
+-    Util.execDetached("omarchy-dock pinned " + pins.map(function(id) { return Util.shellQuote(id) }).join(" "))
++    Util.execDetached("omarchy-dock pinned " + pins.map(function(id) { return Util.shellQuote(DockModel.desktopFile(id)) }).join(" "))
+   }
+
+   function moveItem(fromIndex, toIndex) {
+@@ -339,7 +373,7 @@
+       root.placeAt(key, root.shownKeys().length)
+     } else {
+       root.pendingPins = root.pinnedKeys.filter(function(other) { return other !== key })
+-      Util.execDetached("omarchy-dock unpin " + Util.shellQuote(key))
++      Util.execDetached("omarchy-dock unpin " + Util.shellQuote(DockModel.desktopFile(key)))
+     }
+   }
+
+--- a/DockModel.js
++++ b/DockModel.js
+@@ -43,12 +43,22 @@
+   return id
+ }
+
+-function pinnedIds(dockConfig, defaultsConfig) {
++// The CLI removes one filename suffix. Append it even to IDs that
++// themselves end in .desktop, so those IDs survive pin, move and unpin.
++function desktopFile(id) {
++  return id + ".desktop"
++}
++
++function pinnedIds(dockConfig, defaultsConfig, installed) {
+   var source = dockConfig && Array.isArray(dockConfig.pinned) ? dockConfig.pinned
+     : (defaultsConfig && Array.isArray(defaultsConfig.pinned) ? defaultsConfig.pinned : [])
+   var ids = []
+   for (var i = 0; i < source.length; i++) {
+-    var id = normalizeId(source[i])
++    var id = String(source[i] || "").trim()
++    // Prefer exact IDs. Accept old filename-style pins if the shorter
++    // ID resolves, but keep absent apps intact across later reorders.
++    if (id.slice(-8) === ".desktop" && (!installed || (!installed(id) && installed(normalizeId(id)))))
++      id = normalizeId(id)
+     if (id && ids.indexOf(id) === -1) ids.push(id)
+   }
+   return ids
+@@ -288,6 +298,7 @@
+     isVertical: isVertical,
+     nearestEdge: nearestEdge,
+     normalizeId: normalizeId,
++    desktopFile: desktopFile,
+     pinnedIds: pinnedIds,
+     isDockWindow: isDockWindow,
+     isMinimizedWorkspace: isMinimizedWorkspace,
 --- a/DockWindow.qml
 +++ b/DockWindow.qml
 @@ -65,13 +65,8 @@
