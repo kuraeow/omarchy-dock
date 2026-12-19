@@ -5,7 +5,7 @@ o = { rebind = function() end, has_tag = function(w, tag) return w.origin == tag
 hl = {
   timer = function(callback) pending = callback end,
   is_key_down = function() return held end,
-  bind = function() end, on = function(name, fn) handlers[name] = fn end,
+  window_rule = function() end, bind = function() end, on = function(name, fn) handlers[name] = fn end,
   get_active_workspace = function() return { id = 1 } end,
   get_windows = function() return windows end,
   dsp = { event = function(data) return data end },
@@ -132,3 +132,43 @@ for _, scenario in ipairs({"normal", "closed", "moved", "replaced", "resized"}) 
     assert(#commands == 0, scenario)
   end
 end
+
+-- A dock click must clear the maximized owner before focusing a visible
+-- tile. Hyprland otherwise transfers that state to the selected tile.
+local browser = window("browser", 0, true)
+local chat, music = window("chat", 1, false), window("music", 2, false)
+browser.fullscreen = 1
+windows = {browser, chat, music}
+hl.dsp.focus = function(args)
+  assert(browser.fullscreen == 0)
+  focused = args.window.address
+end
+hl.dsp.window.move = function(args)
+  assert(args.workspace == hidden.name)
+  args.window.workspace = hidden
+end
+switch.restore(music, "1")
+assert(browser.workspace == hidden and focused == "music")
+assert(chat.workspace.id == 1 and music.workspace.id == 1)
+
+-- Hide an inactive floating window by address without stealing focus.
+local overlay = window("overlay", 1, true)
+local owner = window("owner", 0, true)
+windows = {owner, overlay}
+hl.get_active_window = function() return owner end
+hl.get_window = function(selector)
+  assert(selector == "address:overlay")
+  return overlay
+end
+local parked = false
+hl.dsp.window.tag = function(args)
+  if args.tag == "+kuraeow-desktop-parking" then parked = true end
+end
+hl.dsp.window.move = function(args)
+  assert(parked and args.window == overlay)
+  overlay.workspace = hidden
+end
+hl.dsp.focus = function() error("inactive minimize stole focus") end
+switch.hide("overlay")
+assert(overlay.workspace == hidden and owner.workspace.id == 1)
+switch.hide("overlay")

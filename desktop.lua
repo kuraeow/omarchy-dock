@@ -7,6 +7,14 @@ local origin = "omarchy-minimized-from-"
 local session
 local serial = 0
 
+-- Hide the floating surface before changing workspaces, including during
+-- the focus animation triggered by clicking an inactive titlebar.
+hl.window_rule({
+  match = { tag = marker .. "parking" },
+  no_anim = true, no_blur = true, no_shadow = true,
+  opacity = "0.0 override 0.0 override 0.0 override",
+})
+
 local function tag(w, value)
   hl.dispatch(hl.dsp.window.tag({ window = w, tag = value }))
 end
@@ -171,13 +179,6 @@ local function restore(w, id)
   if root then ratio(leaf, anchor, true) else ratio(leaf, w, leaf.first) end
 end
 
-function M.restore(w, id)
-  if w and w.workspace and w.workspace.name == hidden and workspace() == id then
-    restore(w, id)
-    focus(w)
-  end
-end
-
 -- An individual restore (including a click on the dock) leaves the batch.
 hl.on("window.move_to_workspace", function(w, dest)
   if not w or not dest then return end
@@ -190,7 +191,9 @@ hl.on("window.move_to_workspace", function(w, dest)
   clear_marks(w)
   if repin or mode then
     hl.timer(function()
-      if not w.mapped or not w.workspace or w.workspace.special then return end
+      if not w.mapped or not w.workspace or w.workspace.special or w.workspace.id ~= dest.id then return end
+      -- Do not maximize over a tile selected in the meantime.
+      if mode and not w.active and not repin then return end
       if mode then
         hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "set", window = w }))
       elseif repin and not w.pinned then
@@ -218,8 +221,35 @@ local function minimize(w, id, kind, focused, next_focus)
     tag(w, "+" .. marker .. "pinned")
     hl.dispatch(hl.dsp.window.pin({ window = w }))
   end
+  if w.floating then tag(w, "+" .. marker .. "parking") end
   if next_focus then focus(next_focus) end
   move(w, hidden)
+  if w.workspace and w.workspace.name ~= hidden then clear_marks(w) end
+end
+
+-- Check dock visibility outside the compositor, then perform the move as one
+-- operation on the window the user clicked, even if focus has changed.
+function M.minimizeCommand(address)
+  return [[test "$(omarchy-dock visibility)" != off && hyprctl eval "o.kuraeowDesktop.hide(']] .. address .. [[')"]]
+end
+
+function M.hide(address)
+  local w = hl.get_window("address:" .. address)
+  local id = workspace()
+  if not id or not w or not w.mapped or not w.workspace or tostring(w.workspace.id) ~= id then return end
+  local next_focus
+  if w.active and w.floating then
+    for _, other in ipairs(candidates(id, false)) do
+      if other.address ~= w.address and ((other.fullscreen or 0) > 0 or not next_focus) then
+        next_focus = other
+      end
+    end
+  end
+  minimize(w, id, "overlay", false, next_focus)
+  local current = hl.get_active_window()
+  if not current or not current.workspace or current.workspace.name == hidden then
+    hl.dispatch(hl.dsp.focus({ workspace = id }))
+  end
 end
 
 function M.desktop()
@@ -276,18 +306,22 @@ local function grouped(windows)
   return rest, first, #tiles
 end
 
-local function activate(w, id)
+local function activate(w, id, fromDock)
   local windows = candidates(id, false)
   local count = 0
   for _, other in ipairs(windows) do
     if tiled(other) then count = count + 1 end
   end
-  if count >= 2 and tiled(w) then
+  local returning = w.workspace.name == hidden
+  local rejoin = returning and not w.floating and placement(w, id)
+  local returningTile = returning and not w.floating and (fromDock or rejoin)
+  local mosaic = (tiled(w) and count >= 2) or (returningTile and count >= 1)
+  if mosaic then
     -- Hyprland normally hands fullscreen to the next focused tile.
     for _, other in ipairs(windows) do
-      if not other.pinned and (other.fullscreen or 0) > 0 then
+      if not other.pinned and other.address ~= w.address and (other.fullscreen or 0) > 0 then
         if other.floating then
-          minimize(other, id, "overlay", false, w)
+          minimize(other, id, "overlay", false, not returning and w or nil)
         else
           local mode = other.fullscreen == 1 and "maximized" or "fullscreen"
           hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "unset", window = other }))
@@ -304,12 +338,21 @@ local function activate(w, id)
   end
   if w.workspace.name == hidden then
     -- Avoid splitting an existing tile when restoring an unrelated window.
-    if count >= 2 and not w.floating and not o.has_tag(w, marker .. "member") and not placement(w, id) then
+    if not fromDock and count >= 2 and not w.floating and not o.has_tag(w, marker .. "member") and not rejoin then
       hl.dispatch(hl.dsp.window.float({ action = "on", window = w }))
     end
     restore(w, id)
   end
   focus(w)
+end
+
+function M.restore(w, id)
+  if not w or not w.workspace or workspace() ~= id then return end
+  if w.workspace.name == hidden or tostring(w.workspace.id) == id then
+    activate(w, id, true)
+  else
+    focus(w)
+  end
 end
 
 function M.finish(cancel)
@@ -368,6 +411,10 @@ function M.step(delta)
 end
 
 o.kuraeowDesktop = M
+o.rebind("SUPER + M", "Minimize window to the dock", function()
+  local w = hl.get_active_window()
+  if w then hl.exec_cmd(M.minimizeCommand(w.address)) end
+end)
 o.rebind("SUPER + D", "Show desktop / restore windows", M.desktop)
 o.rebind("ALT + TAB", "Switch windows", function() M.step(1) end)
 o.rebind("ALT + SHIFT + TAB", "Switch windows backwards", function() M.step(-1) end)

@@ -16,6 +16,8 @@ modes.apply = function(...)
         if button.shape == "tile" then
           tileSize = button.size
           button.action = [[hyprctl dispatch 'hl.dsp.window.float({ action = "toggle", window = "address:%WINDOW%" })']]
+        elseif button.shape == "minimize" and o.kuraeowDesktop then
+          button.action = o.kuraeowDesktop.minimizeCommand("%WINDOW%")
         elseif not tileSize then
           preceding, gaps = preceding + button.size, gaps + 1
         end
@@ -104,7 +106,8 @@ function o.kuraeowTitleAction(token, action)
     run(win.fullscreen({ window = w, mode = action == "full" and "fullscreen" or "maximized",
       action = action == "restore" and "unset" or "set" }))
   elseif action == "minimize" then
-    hl.exec_cmd("omarchy-hyprland-window-minimize " .. w.address)
+    hl.exec_cmd(o.kuraeowDesktop and o.kuraeowDesktop.minimizeCommand(w.address)
+      or "omarchy-hyprland-window-minimize " .. w.address)
   elseif action == "close" then
     run(win.close({ window = w }))
   end

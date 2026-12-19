@@ -161,24 +161,38 @@
      return Quickshell.iconPath("application-x-executable", true)
    }
 
-@@ -280,7 +314,15 @@
-       if (!(workspace >= 1)) return
-       // A restored window is simply there again, without animating in.
+@@ -274,17 +308,23 @@
+       return
+     }
+     var target = "window = \"address:" + address + "\""
++    var monitor = Hyprland.focusedMonitor
++    var workspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
++    if (!(workspace >= 1)) return
+     if (window.minimized) {
+-      var monitor = Hyprland.focusedMonitor
+-      var workspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
+-      if (!(workspace >= 1)) return
+-      // A restored window is simply there again, without animating in.
        Hyprland.dispatch("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"1\", " + target + " })")
 -      Hyprland.dispatch("hl.dsp.window.move({ workspace = \"" + workspace + "\", " + target + " })")
-+      // Restore the old Dwindle split when available. The dock can also
-+      // run on its own after desktop.sh --remove.
-+      Quickshell.execDetached(["hyprctl", "eval",
-+        "local w = hl.get_window('address:" + address + "'); " +
-+        "if w and w.workspace and w.workspace.name == 'special:minimized' then " +
-+        "if o.kuraeowDesktop then o.kuraeowDesktop.restore(w, '" + workspace + "') " +
-+        "else hl.dispatch(hl.dsp.window.move({workspace='" + workspace + "', window=w})); " +
-+        "hl.dispatch(hl.dsp.focus({window=w})) end end"])
        scheduleNoAnimUnset(address)
-+      return
      }
-     Hyprland.dispatch("hl.dsp.focus({ " + target + " })")
-@@ -297,7 +339,7 @@
+-    Hyprland.dispatch("hl.dsp.focus({ " + target + " })")
+-    Hyprland.dispatch("hl.dsp.window.alter_zorder({ mode = \"top\", " + target + " })")
++    // Focusing a visible tile can transfer another window's maximized state
++    // just as restoring one can. Route both through the same guarded action.
++    Quickshell.execDetached(["hyprctl", "eval",
++      "local w = hl.get_window('address:" + address + "'); " +
++      "if w and w.workspace then " +
++      "if o.kuraeowDesktop then o.kuraeowDesktop.restore(w, '" + workspace + "') " +
++      "else if w.workspace.name == 'special:minimized' then " +
++      "hl.dispatch(hl.dsp.window.move({workspace='" + workspace + "', window=w})) end; " +
++      "hl.dispatch(hl.dsp.focus({window=w})); " +
++      "hl.dispatch(hl.dsp.window.alter_zorder({mode='top',window=w})) end end"])
+   }
+
+   function quit(item) {
+@@ -297,7 +337,7 @@
      appGrid.open()
    }
 
@@ -187,7 +201,7 @@
 
    function isPinned(key) {
      return root.pinnedKeys.indexOf(key) >= 0
-@@ -318,7 +360,7 @@
+@@ -318,7 +358,7 @@
    // A reorder shows at once; the saved config catches up after.
    function savePins(pins) {
      root.pendingPins = pins
@@ -196,7 +210,7 @@
    }
 
    function moveItem(fromIndex, toIndex) {
-@@ -339,7 +381,7 @@
+@@ -339,7 +379,7 @@
        root.placeAt(key, root.shownKeys().length)
      } else {
        root.pendingPins = root.pinnedKeys.filter(function(other) { return other !== key })
@@ -205,7 +219,7 @@
      }
    }
 
-@@ -494,6 +536,8 @@
+@@ -494,6 +534,8 @@
      }
    }
 
